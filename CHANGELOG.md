@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **SGLang upstreams (llama-swap backend).** `python -m sglang.launch_server`
+  (and `sglang serve`) is now parsed like `vllm serve`: context length
+  (`--context-length`), `--mem-fraction-static`, quantization, TP size, MoE
+  runner backend and speculative algorithm show up in the runners table, and
+  the runner is joined to the llama-swap catalog by `--served-model-name`.
+  Previously it appeared only as a generic upstream (`sglang.launch_server`,
+  port and context).
+
 ## 0.16.2 — 2026-10-13
 
 ### Changed

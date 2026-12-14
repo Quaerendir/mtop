@@ -325,8 +325,78 @@ def parse_vllm_argv(args: list[str]) -> dict | None:
     return out
 
 
-# llama-swap runs whatever `cmd` its config names: vLLM and llama-server are
-# parsed in full above, anything else (SGLang, a custom wrapper like
+# SGLang is started as `python -m sglang.launch_server ...` (argv[0] the
+# interpreter, `-m`, then the module) or through a `launch_server.py` /
+# `sglang serve` entry. Its flag names differ from vLLM's (--context-length,
+# --mem-fraction-static, --tp-size), hence a table of its own.
+SGLANG_MODULES = {"sglang.launch_server", "launch_server.py"}
+
+_SGLANG_FLAGS: dict[str, tuple[str, bool]] = {
+    "--model-path": ("model", True), "--model": ("model", True),
+    "--served-model-name": ("served_model_name", True),
+    "--port": ("port", True),
+    "--host": ("host", True),
+    "--context-length": ("ctx", True),
+    "--mem-fraction-static": ("mem_fraction", True),
+    "--tensor-parallel-size": ("tp", True), "--tp-size": ("tp", True), "--tp": ("tp", True),
+    "--pipeline-parallel-size": ("pp", True), "--pp-size": ("pp", True),
+    "--dtype": ("dtype", True),
+    "--quantization": ("quantization", True),
+    "--kv-cache-dtype": ("kv_cache_dtype", True),
+    "--moe-runner-backend": ("moe_backend", True),
+    "--attention-backend": ("attention_backend", True),
+    "--speculative-algorithm": ("speculative", True),
+    "--trust-remote-code": ("trust_remote_code", False),
+    "--disable-cuda-graph": ("disable_cuda_graph", False),
+}
+
+
+def _sglang_serve_index(args: list[str]) -> int | None:
+    """Index of the flags right after the SGLang entry point, or None."""
+    for i in (0, 1, 2):
+        if i >= len(args):
+            break
+        base = os.path.basename(args[i])
+        if base in SGLANG_MODULES:
+            return i + 1
+        if base == "sglang" and i + 1 < len(args) and args[i + 1] == "serve":
+            return i + 2
+    return None
+
+
+def parse_sglang_argv(args: list[str]) -> dict | None:
+    """Extract the effective inference config from an SGLang server argv.
+
+    The counterpart of `parse_vllm_argv`: SGLang's `/v1/models` only reports
+    the served name, so the memory fraction, context length, quantization and
+    MoE backend are readable here and nowhere else. Only the main process has
+    this argv; its `sglang::scheduler` child owns the CUDA context and is
+    credited to it by the NVML ancestry join.
+    """
+    start = _sglang_serve_index(args)
+    if start is None:
+        return None
+    out: dict[str, Any] = {"engine": "sglang"}
+    i = start
+    while i < len(args):
+        spec = _SGLANG_FLAGS.get(args[i])
+        if spec is None:
+            i += 1
+            continue
+        key, takes_value = spec
+        if not takes_value:
+            out[key] = True
+            i += 1
+            continue
+        if i + 1 < len(args):
+            out[key] = args[i + 1]
+        i += 2
+    out["model_name"] = out.get("served_model_name") or out.get("model", "")
+    return out
+
+
+# llama-swap runs whatever `cmd` its config names: vLLM, SGLang and
+# llama-server are parsed in full above, anything else (a custom wrapper like
 # basal-serve) still shows up as a runner from its direct-child position,
 # with only the flags most servers agree on.
 HELPER_BASENAMES = {"nvidia-smi"}    # llama-swap's own GPU poller

@@ -791,6 +791,18 @@ def render_runners(win, y: int, snap: dict) -> int:
                 extras.append(f"tp:{r['tp']}")
             if r.get("trust_remote_code"):
                 extras.append("trust-remote-code")
+        elif r.get("engine") == "sglang":
+            extras.append("sglang")
+            if r.get("mem_fraction"):
+                extras.append(f"mem-frac:{r['mem_fraction']}")
+            if r.get("quantization"):
+                extras.append(f"quant:{r['quantization']}")
+            if r.get("tp") and r["tp"] != "1":
+                extras.append(f"tp:{r['tp']}")
+            if r.get("moe_backend"):
+                extras.append(f"moe:{r['moe_backend']}")
+            if r.get("speculative"):
+                extras.append(f"spec:{r['speculative']}")
         elif r.get("engine") not in (None, "ollama", "llama"):
             extras.append(r["engine"])      # a llama-swap upstream named by its program
         if r.get("state"):                  # llama-swap's view, any engine

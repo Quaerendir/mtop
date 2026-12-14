@@ -544,3 +544,78 @@ def test_server_config_adds_the_runners_environment(monkeypatch):
     assert info["env"] == {"CUDA_VISIBLE_DEVICES": "0", "HF_HOME": "/h | /other",
                            "TRITON_PTXAS_PATH": "/p", "VLLM_API_KEY": "••••"}
     assert info["env_source"] == "process + 2 runners"
+
+
+# ── SGLang upstreams ─────────────────────────────────────────────────────────
+
+SWAP_SGLANG = ["/h/sglang-env/bin/python", "-m", "sglang.launch_server",
+               "--model-path", "nvidia/Qwen3.6-35B-A3B-NVFP4", "--trust-remote-code",
+               "--host", "127.0.0.1", "--port", "8121",
+               "--served-model-name", "qwen3.6-35b-a3b-nvfp4-sglang",
+               "--mem-fraction-static", "0.5", "--context-length", "65536",
+               "--moe-runner-backend", "marlin", "--tp-size", "2",
+               "--reasoning-parser", "qwen3"]
+
+
+def test_parse_sglang_argv_reads_the_effective_config():
+    r = mtop.parse_sglang_argv(SWAP_SGLANG)
+    assert r["engine"] == "sglang"
+    assert r["model"] == "nvidia/Qwen3.6-35B-A3B-NVFP4"
+    assert r["model_name"] == "qwen3.6-35b-a3b-nvfp4-sglang"
+    assert (r["port"], r["ctx"], r["mem_fraction"]) == ("8121", "65536", "0.5")
+    assert (r["moe_backend"], r["tp"]) == ("marlin", "2")
+    assert r["trust_remote_code"] is True
+
+
+@pytest.mark.parametrize("argv", [
+    ["python3", "-m", "sglang.launch_server", "--model-path", "m"],
+    ["/v/bin/python", "/v/lib/sglang/launch_server.py", "--model-path", "m"],
+    ["/v/bin/sglang", "serve", "--model-path", "m"],
+    ["python", "/v/bin/sglang", "serve", "--model-path", "m"],
+])
+def test_parse_sglang_argv_entry_points(argv):
+    r = mtop.parse_sglang_argv(argv)
+    assert r["engine"] == "sglang" and r["model_name"] == "m"
+
+
+@pytest.mark.parametrize("argv", [
+    [], ["vllm", "serve", "m"], ["python", "-c", "import sglang"],
+    ["python", "/v/bin/basal-serve", "--model", "m"],
+    ["sglang::scheduler"], ["/v/bin/sglang", "--version"],
+])
+def test_parse_sglang_argv_ignores_everything_else(argv):
+    assert mtop.parse_sglang_argv(argv) is None
+
+
+def test_model_name_falls_back_to_the_model_path():
+    r = mtop.parse_sglang_argv(["python", "-m", "sglang.launch_server", "--model-path", "org/m"])
+    assert r["model_name"] == "org/m"
+
+
+def test_llama_swap_collector_parses_sglang_before_the_generic_fallback():
+    c = mtop.Collector(container="llama-swap", api_url="http://localhost:8001", interval=1.0,
+                       show_gpu=False, mode="api", backend="llama-swap")
+    try:
+        assert c._parse_argv(SWAP_SGLANG)["engine"] == "sglang"
+        assert c._parse_argv(["vllm", "serve", "m"])["engine"] == "vllm"
+    finally:
+        c.close()
+
+
+def test_sglang_runner_joins_the_catalog_by_served_name():
+    runners = [mtop.parse_sglang_argv(SWAP_SGLANG)]
+    models = [{"name": "qwen3.6-35b-a3b-nvfp4-sglang", "state": "ready", "ttl": 3600,
+               "description": "d"}]
+    mtop.match_vllm_runners_to_models(runners, models)
+    assert runners[0]["state"] == "ready" and runners[0]["ttl"] == 3600
+
+
+def test_runners_table_shows_sglang_settings():
+    r = mtop.parse_sglang_argv(SWAP_SGLANG)
+    r.update(pid=12, state="ready", gpu=["nvidia:0"], gpu_mem_mib=58920)
+    w = FakeWin(rows=6, cols=220)
+    mtop.render_runners(w, 0, {"runners": [r]})
+    text = w.text()
+    assert "qwen3.6-35b-a3b-nvfp4-sglang" in text and "65536" in text
+    assert "mem-frac:0.5" in text and "moe:marlin" in text and "tp:2" in text
+    assert "state:ready" in text and "57.5 G" in text
