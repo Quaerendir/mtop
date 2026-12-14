@@ -34,7 +34,7 @@ from .procfs import (find_comfyui_pid, find_llama_swap_pid, find_ollama_pid,
                      systemd_llama_swap, systemd_ollama, systemd_output_file, total_ram_bytes)
 from .runner import (inference_env, link_runners_to_gpus, match_runners_to_models,
                      match_vllm_runners_to_models, parse_generic_argv, parse_runner_argv,
-                     parse_vllm_argv)
+                     parse_sglang_argv, parse_vllm_argv)
 from .swapwatch import SwapActivity
 from .util import (CLK_TCK, IS_DARWIN, IS_LINUX, Endpoint, api_port, fmt_duration,
                    is_loopback_url, relative_time, run_cmd, to_float)
@@ -279,11 +279,13 @@ class Collector(threading.Thread):
     def _parse_argv(self, args: list[str]) -> dict | None:
         """Runner-argv parser for the active backend (see class docstring).
 
-        llama-swap runs whatever its config says: `vllm serve`, or a plain
-        `llama-server` (GGUF models), often side by side in one config.
+        llama-swap runs whatever its config says: `vllm serve`, SGLang's
+        `sglang.launch_server`, or a plain `llama-server` (GGUF models),
+        often side by side in one config.
         """
         if self.backend == "llama-swap":
-            return parse_vllm_argv(args) or parse_runner_argv(args)
+            return (parse_vllm_argv(args) or parse_sglang_argv(args)
+                    or parse_runner_argv(args))
         if self.backend == "comfyui":
             return None
         return parse_runner_argv(args)
