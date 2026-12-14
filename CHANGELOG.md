@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0 — 2026-12-14
 
 ### Added
 - **SGLang upstreams (llama-swap backend).** `python -m sglang.launch_server`
