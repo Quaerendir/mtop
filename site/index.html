@@ -63,7 +63,7 @@
   <div class="grid">
     <article>
       <h3>Effective inference config</h3>
-      <p><code>RUNNERS</code> parses each runner's argv: context, batch, flash attention, KV-cache dtype, layer offload, vLLM flags. The only place these are observable — "what was set" next to "what was negotiated".</p>
+      <p><code>RUNNERS</code> parses each runner's argv: context, batch, flash attention, KV-cache dtype, layer offload, vLLM and SGLang flags. The only place these are observable — "what was set" next to "what was negotiated".</p>
     </article>
     <article>
       <h3>Which model on which card</h3>
@@ -116,7 +116,7 @@
   <div class="backend">
     <div class="btext">
       <h3><span class="tag">--backend llama-swap</span> llama-swap + vLLM</h3>
-      <p>The whole configured catalog — loaded or not — with state, upstream port and TTL left. <code>vllm serve</code> flags per runner (context, gpu-util, quant, tp), llama-server and other upstreams too, the user-level systemd unit and its journal.</p>
+      <p>The whole configured catalog — loaded or not — with state, upstream port and TTL left. <code>vllm serve</code> and SGLang flags per runner (context, gpu-util / mem-frac, quant, tp), llama-server and other upstreams too, the user-level systemd unit and its journal.</p>
       <pre><code>mtop --backend llama-swap</code></pre>
     </div>
     <img src="screenshot-llama-swap.png" width="2518" height="1820" loading="lazy" alt="mtop --backend llama-swap on a DGX Spark: the configured catalog with one model ready, its runner joined to the GPU, the launcher's environment and llama-swap's access log">
@@ -203,7 +203,7 @@ mtop --prometheus --watch -i 15 -o /var/lib/node_exporter/textfile_collector/mto
     <tr><td>WSL2</td><td class="warn">partial</td><td>needs Docker + nvidia-container-toolkit</td></tr>
   </table>
   </div>
-  <p class="note">Requires Python 3.10+. Docker/Podman socket access is enough — the CLI is optional. Verified against Ollama, llama-swap + vLLM and ComfyUI on an NVIDIA GB10.</p>
+  <p class="note">Requires Python 3.10+. Docker/Podman socket access is enough — the CLI is optional. Verified against Ollama, llama-swap + vLLM / SGLang and ComfyUI on an NVIDIA GB10.</p>
 </section>
 
 </main>

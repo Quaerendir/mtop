@@ -169,7 +169,7 @@ def main():
                         help="Which server this is (default: ollama). ollama: "
                              "/api/ps + /api/version, `ollama.service`, llama.cpp runner "
                              "flags. llama-swap: /v1/models + /running, the user-level "
-                             "`llama-swap.service`, `vllm serve` runner flags. comfyui: "
+                             "`llama-swap.service`, `vllm serve` / SGLang runner flags. comfyui: "
                              "/queue + /history (models of the running and recent jobs) "
                              "and the /models catalog, a `python main.py` from a ComfyUI "
                              "checkout.")
