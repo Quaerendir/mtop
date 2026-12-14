@@ -16,7 +16,7 @@ There are web dashboards, Prometheus exporters, and chat TUIs for Ollama. But th
 
 `mtop` fills that gap. One file, one command, pure stdlib Python. It auto-detects whether Ollama runs in a Docker/Podman container or as a bare-metal process (systemd or a manual `ollama serve`) and monitors it either way.
 
-It also watches [llama-swap](https://github.com/mostlygeek/llama-swap) fronting vLLM (`--backend llama-swap`), with the same host, GPU and runner views. See [llama-swap + vLLM](#llama-swap--vllm). And [ComfyUI](https://github.com/comfyanonymous/ComfyUI) (`--backend comfyui`): the models its jobs load, live job progress with ETA, the queue and the model catalog, with `--control` to cancel, clear and free. See [ComfyUI](#comfyui).
+It also watches [llama-swap](https://github.com/mostlygeek/llama-swap) fronting vLLM or SGLang (`--backend llama-swap`), with the same host, GPU and runner views. See [llama-swap + vLLM](#llama-swap--vllm). And [ComfyUI](https://github.com/comfyanonymous/ComfyUI) (`--backend comfyui`): the models its jobs load, live job progress with ETA, the queue and the model catalog, with `--control` to cancel, clear and free. See [ComfyUI](#comfyui).
 
 ## Features
 
@@ -44,7 +44,7 @@ It also watches [llama-swap](https://github.com/mostlygeek/llama-swap) fronting 
 - **Respects `$OLLAMA_HOST`** — works with remote Ollama instances out of the box
 - **Several instances at once** — repeat `-u`; each remote gets its own LOADED MODELS table. Two Ollama instances on a mixed CUDA + ROCm host, or a fleet of remote boxes, on one screen
 - **Behind a reverse proxy** — `-H 'Authorization: Bearer …'`, `$OLLAMA_API_KEY`, basic auth in the URL, `--insecure` / `--cacert` for private certificates
-- **llama-swap + vLLM** — `--backend llama-swap`: the whole model catalog with state, port and TTL, the `vllm serve` flags of each running model, the user-level systemd unit and its journal
+- **llama-swap + vLLM** — `--backend llama-swap`: the whole model catalog with state, port and TTL, the `vllm serve` or SGLang flags of each running model, the user-level systemd unit and its journal
 - **ComfyUI** — `--backend comfyui`: the models of the running and recent jobs, live job progress (node, step x/y, ETA) from its websocket, the queue, the GPU memory ComfyUI holds, the `/models` catalog; `--control` cancels the job, clears the queue, frees the models
 - **Zero external dependencies** — only Python stdlib (`curses`, `urllib`, `json`, `subprocess`)
 
@@ -230,12 +230,12 @@ The screenshot above is a real session on a DGX Spark (GB10) with Ollama in Dock
 
 ## llama-swap + vLLM
 
-`mtop --backend llama-swap` monitors [llama-swap](https://github.com/mostlygeek/llama-swap), the proxy that starts and stops model servers on demand, here with vLLM behind it. The layout is the same; what feeds each section changes:
+`mtop --backend llama-swap` monitors [llama-swap](https://github.com/mostlygeek/llama-swap), the proxy that starts and stops model servers on demand, here with vLLM or SGLang behind it. The layout is the same; what feeds each section changes:
 
 | Section | Ollama | llama-swap |
 |---------|--------|------------|
 | MODELS | `/api/ps`: loaded models only, VRAM/RAM split, context, processor, expiry | `/v1/models` merged with `/running`: every *configured* model, loaded or not, with STATE (`ready`, `starting`, …), PORT of its upstream, TTL left and the config's description |
-| RUNNERS | llama.cpp / `ollama runner` argv | `vllm serve` argv: context (`--max-model-len`), plus `gpu-util`, `quant`, `tp` (when > 1), `trust-remote-code`; or a `llama-server` argv (GGUF models), as for Ollama. Any other upstream (SGLang, a wrapper script that `exec`s its server) is a runner too, named by its program, with `--model`, `--port` and `--served-model-name`/`--name` read from its argv. All carry the model's llama-swap state. vLLM runners join the catalog by exact id (`--served-model-name` = llama-swap's config key), `llama-server` and others also by port (the upstream port in `/running`). GPU memory of vLLM's `EngineCore` child counts toward its runner; VRAM is what NVML charges the runner. The header's `+Nr` counts these runners, not llama-swap's own `nvidia-smi` |
+| RUNNERS | llama.cpp / `ollama runner` argv | `vllm serve` argv: context (`--max-model-len`), plus `gpu-util`, `quant`, `tp` (when > 1), `trust-remote-code`; or an SGLang `sglang.launch_server` argv: context (`--context-length`), plus `mem-frac` (`--mem-fraction-static`), `quant`, `tp` (when > 1), `moe` (MoE runner backend), `spec`; or a `llama-server` argv (GGUF models), as for Ollama. Any other upstream (a wrapper script that `exec`s its server) is a runner too, named by its program, with `--model`, `--port` and `--served-model-name`/`--name` read from its argv. All carry the model's llama-swap state. vLLM and SGLang runners join the catalog by exact id (`--served-model-name` = llama-swap's config key), `llama-server` and others also by port (the upstream port in `/running`). GPU memory of vLLM's `EngineCore` (or SGLang's `sglang::scheduler`) child counts toward its runner; VRAM is what NVML charges the runner. The header's `+Nr` counts these runners, not llama-swap's own `nvidia-smi` |
 | Server discovery | container `ollama`, system unit `ollama.service`, or an `ollama serve` process | container `llama-swap`, the **user** unit `llama-swap.service` (`systemctl --user`), or a process named `llama-swap` |
 | SERVER CONFIG | `OLLAMA_*`, GPU selection | the same prefixes plus `VLLM_*`, `HF_*`, `TORCH_*`, `TRITON_*`, read from the container, the process or the user unit, plus the runners' own environment (per-model launchers usually export these, so they never reach llama-swap) |
 | LOGS | container log or `journalctl -u ollama` | container log, `journalctl --user -u llama-swap`, or the file the unit writes to (`StandardOutput=append:/path`). llama-swap's `Request …` lines feed the request stats; its lines carry no time, so from a file the rate counts what arrives while mtop runs |
@@ -249,7 +249,7 @@ Defaults follow the backend: the API is `http://localhost:8001` and the containe
 
 TTL counts down from the model's last request. llama-swap reports only the configured TTL, so mtop follows its `/api/events` stream (inflight requests, the `/upstream/<model>/…` access-log lines, models turning `ready`) and counts from what it sees. Until mtop has seen a model used, the column shows the configured TTL as an upper bound, e.g. `≤1d 0h`. A one-shot `--json` / `--prometheus` has nothing to count from; with `--watch` they get `ttl_left` / `expires_at` and `mtop_model_expires_seconds` like Ollama.
 
-Not available with this backend: the raw `ollama ps` table (`o`) and keep-loaded (`t`). Verified against llama-swap + vLLM and llama-server on an NVIDIA GB10.
+Not available with this backend: the raw `ollama ps` table (`o`) and keep-loaded (`t`). Verified against llama-swap + vLLM, SGLang and llama-server on an NVIDIA GB10.
 
 ## ComfyUI
 

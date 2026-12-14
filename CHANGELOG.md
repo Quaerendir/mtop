@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **Docs.** README, the project site and the `--backend` help now mention SGLang
+  next to vLLM for the llama-swap backend.
+
 ## 0.17.0 — 2026-12-14
 
 ### Added
