@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.1 — 2026-12-14
 
 ### Changed
 - **Docs.** README, the project site and the `--backend` help now mention SGLang
