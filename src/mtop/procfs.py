@@ -327,6 +327,28 @@ def find_comfyui_pid(port: int | None = None) -> int | None:
     return min(pids, key=proc_starttime_ticks)
 
 
+def find_lm_studio_pid() -> int | None:
+    """Find the LM Studio server PID: the desktop app's main process, or the
+    headless `llmster`. The app's Electron helpers carry a `--type=` flag.
+    """
+    if IS_DARWIN:
+        for name in ("LM Studio", "llmster"):
+            ok, out = run_cmd(["pgrep", "-x", name], timeout=2)
+            first = out.split()[0] if ok and out.strip() else ""
+            if first.isdigit():
+                return int(first)
+        return None
+    if not os.path.isdir("/proc"):
+        return None
+    pids = []
+    for entry in os.listdir("/proc"):
+        args = read_proc_cmdline(int(entry)) if entry.isdigit() else None
+        if (args and os.path.basename(args[0]) in ("lm-studio", "llmster")
+                and not any(a.startswith("--type=") for a in args[1:])):
+            pids.append(int(entry))
+    return min(pids, key=proc_starttime_ticks) if pids else None
+
+
 def parse_systemd_show(out: str) -> tuple[str, int, float | None] | None:
     """Normalize `systemctl show` output to (status, main_pid, cpu_limit).
 

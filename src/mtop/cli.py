@@ -22,11 +22,14 @@ JSON_SCHEMA_VERSION = 1   # bump when a --json field changes meaning or is remov
 DEFAULT_CONTAINER = "ollama"
 DEFAULT_CONTAINER_LLAMA_SWAP = "llama-swap"
 DEFAULT_CONTAINER_COMFYUI = "comfyui"
+DEFAULT_CONTAINER_LM_STUDIO = "lm-studio"
 DEFAULT_INTERVAL = 1.0
 DEFAULT_API_BASE = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
 DEFAULT_API_BASE_LLAMA_SWAP = "http://localhost:8001"
 DEFAULT_API_BASE_COMFYUI = "http://localhost:8188"
+DEFAULT_API_BASE_LM_STUDIO = "http://localhost:1234"
 API_KEY_ENV = "OLLAMA_API_KEY"    # same variable the ollama CLI uses for Bearer auth
+API_KEY_ENV_LM_STUDIO = "LM_API_TOKEN"    # the name LM Studio's docs use
 
 
 def snapshot_healthy(snap: dict) -> bool:
@@ -139,7 +142,8 @@ def json_main(args) -> int:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="mtop — htop for local AI inference (Ollama, llama-swap/vLLM, ComfyUI): "
+        description="mtop — htop for local AI inference (Ollama, llama-swap/vLLM, "
+                    "ComfyUI, LM Studio): "
                     "models, runners, GPUs and the server (container, systemd or manual), "
                     "as a TUI or a JSON/Prometheus exporter",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -152,19 +156,21 @@ def main():
     parser.add_argument("-c", "--container", default=DEFAULT_CONTAINER,
                         help=f"Docker container name (default: {DEFAULT_CONTAINER}, or "
                              f"{DEFAULT_CONTAINER_LLAMA_SWAP} for --backend llama-swap, "
-                             f"{DEFAULT_CONTAINER_COMFYUI} for --backend comfyui)")
+                             f"{DEFAULT_CONTAINER_COMFYUI} for --backend comfyui, "
+                             f"{DEFAULT_CONTAINER_LM_STUDIO} for --backend lm-studio)")
     parser.add_argument("-i", "--interval", type=float, default=DEFAULT_INTERVAL,
                         help=f"Refresh interval in seconds (default: {DEFAULT_INTERVAL})")
     parser.add_argument("-u", "--api-url", action="append", dest="api_urls", metavar="URL",
                         help="API base URL (default: $OLLAMA_HOST or "
                              f"{DEFAULT_API_BASE} for --backend ollama, "
                              f"{DEFAULT_API_BASE_LLAMA_SWAP} for --backend llama-swap, "
-                             f"{DEFAULT_API_BASE_COMFYUI} for --backend comfyui). "
+                             f"{DEFAULT_API_BASE_COMFYUI} for --backend comfyui, "
+                             f"{DEFAULT_API_BASE_LM_STUDIO} for --backend lm-studio). "
                              "Repeat for several instances; the "
                              "first is the primary (host stats, runners), the rest are "
                              "API-only. Optional label: -u rig=http://gpu-rig:11434. "
                              "Credentials in the URL become basic auth.")
-    parser.add_argument("--backend", choices=["ollama", "llama-swap", "comfyui"],
+    parser.add_argument("--backend", choices=["ollama", "llama-swap", "comfyui", "lm-studio"],
                         default="ollama",
                         help="Which server this is (default: ollama). ollama: "
                              "/api/ps + /api/version, `ollama.service`, llama.cpp runner "
@@ -172,7 +178,8 @@ def main():
                              "`llama-swap.service`, `vllm serve` runner flags. comfyui: "
                              "/queue + /history (models of the running and recent jobs) "
                              "and the /models catalog, a `python main.py` from a ComfyUI "
-                             "checkout.")
+                             "checkout. lm-studio: /api/v1/models (downloaded models and "
+                             "their loaded instances), the desktop app or `llmster`.")
     parser.add_argument("-H", "--header", action="append", default=[], metavar="'Name: value'",
                         help="Extra HTTP header for every API request (repeatable), e.g. "
                              "'Authorization: Bearer ...' for an instance behind a proxy")
@@ -214,7 +221,8 @@ def main():
                              "the pull (llama-swap: 'L' loads the selected catalog entry; "
                              "no 't' or 'P', TTL and models are config; comfyui: 's' "
                              "cancels the running job, 'C' clears the queue, 'F' frees "
-                             "the models). "
+                             "the models; lm-studio: 'L' loads and 's' unloads the "
+                             "selected model). "
                              "Off by default — without it mtop never writes to the API")
     parser.add_argument("--no-docker", action="store_true",
                         help="Alias for --mode api (kept for compatibility)")
@@ -236,7 +244,8 @@ def main():
                         version=f"mtop {__version__}")
     args = parser.parse_args()
     headers: dict[str, str] = {}
-    key = os.environ.get(API_KEY_ENV, "").strip()
+    key = os.environ.get(API_KEY_ENV_LM_STUDIO if args.backend == "lm-studio"
+                         else API_KEY_ENV, "").strip()
     if key:
         headers["Authorization"] = f"Bearer {key}"
     for h in args.header:
@@ -251,6 +260,7 @@ def main():
         api_base, container = {
             "llama-swap": (DEFAULT_API_BASE_LLAMA_SWAP, DEFAULT_CONTAINER_LLAMA_SWAP),
             "comfyui": (DEFAULT_API_BASE_COMFYUI, DEFAULT_CONTAINER_COMFYUI),
+            "lm-studio": (DEFAULT_API_BASE_LM_STUDIO, DEFAULT_CONTAINER_LM_STUDIO),
         }[args.backend]
         if not args.api_urls:
             # $OLLAMA_HOST is meaningless for this backend — don't let a leftover

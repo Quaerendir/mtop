@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **LM Studio backend.** `--backend lm-studio` lists the downloaded models from
+  `/api/v1/models`, loaded ones first with their context, parallel slots and
+  engine, plus the CPU and memory of LM Studio's process tree and its server
+  log. With `--control`, `L` loads and `s` unloads the selected model.
+
+### Fixed
+- **"Ollama process is not found"** on the waiting screen now names the
+  backend being monitored.
+
 ## 0.16.2 — 2026-10-13
 
 ### Changed
