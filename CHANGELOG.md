@@ -12,6 +12,23 @@
 - **"Ollama process is not found"** on the waiting screen now names the
   backend being monitored.
 
+## 0.17.1 — 2026-12-14
+
+### Changed
+- **Docs.** README, the project site and the `--backend` help now mention SGLang
+  next to vLLM for the llama-swap backend.
+
+## 0.17.0 — 2026-12-14
+
+### Added
+- **SGLang upstreams (llama-swap backend).** `python -m sglang.launch_server`
+  (and `sglang serve`) is now parsed like `vllm serve`: context length
+  (`--context-length`), `--mem-fraction-static`, quantization, TP size, MoE
+  runner backend and speculative algorithm show up in the runners table, and
+  the runner is joined to the llama-swap catalog by `--served-model-name`.
+  Previously it appeared only as a generic upstream (`sglang.launch_server`,
+  port and context).
+
 ## 0.16.2 — 2026-10-13
 
 ### Changed
