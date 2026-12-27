@@ -1,6 +1,6 @@
 # mtop
 
-**htop for local AI inference** — a curses-based TUI that monitors your models, GPU, and the inference server — Ollama, llama-swap/vLLM or ComfyUI (in Docker, Podman *or* bare-metal) — in real time. Zero flicker. Zero dependencies beyond Python 3.10+.
+**htop for local AI inference** — a curses-based TUI that monitors your models, GPU, and the inference server — Ollama, llama-swap/vLLM, LM Studio or ComfyUI (in Docker, Podman *or* bare-metal) — in real time. Zero flicker. Zero dependencies beyond Python 3.10+.
 
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
@@ -16,7 +16,7 @@ There are web dashboards, Prometheus exporters, and chat TUIs for Ollama. But th
 
 `mtop` fills that gap. One file, one command, pure stdlib Python. It auto-detects whether Ollama runs in a Docker/Podman container or as a bare-metal process (systemd or a manual `ollama serve`) and monitors it either way.
 
-It also watches [llama-swap](https://github.com/mostlygeek/llama-swap) fronting vLLM or SGLang (`--backend llama-swap`), with the same host, GPU and runner views. See [llama-swap + vLLM](#llama-swap--vllm). And [ComfyUI](https://github.com/comfyanonymous/ComfyUI) (`--backend comfyui`): the models its jobs load, live job progress with ETA, the queue and the model catalog, with `--control` to cancel, clear and free. See [ComfyUI](#comfyui).
+It also watches [llama-swap](https://github.com/mostlygeek/llama-swap) fronting vLLM or SGLang (`--backend llama-swap`), with the same host, GPU and runner views. See [llama-swap + vLLM](#llama-swap--vllm). And [ComfyUI](https://github.com/comfyanonymous/ComfyUI) (`--backend comfyui`): the models its jobs load, live job progress with ETA, the queue and the model catalog, with `--control` to cancel, clear and free. See [ComfyUI](#comfyui). And [LM Studio](https://lmstudio.ai) (`--backend lm-studio`): the downloaded and loaded models, with `--control` to load and unload. See [LM Studio](#lm-studio).
 
 ## Features
 
