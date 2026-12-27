@@ -303,6 +303,8 @@ Prometheus adds `mtop_comfyui_info`, `mtop_comfyui_queue_jobs{state}`, `mtop_com
 
 `mtop --backend lm-studio` monitors [LM Studio](https://lmstudio.ai) 0.4 or newer, through its REST API (`/api/v1/models`). The server must be on: `lms server start`, or the switch in the app's Developer tab.
 
+![mtop --backend lm-studio --control on a MacBook with an M5 Pro while Muse Glimmer 1.5 generates: GPU at 100%, the loaded model selected with its 64000-token context, seven more downloaded models below](https://raw.githubusercontent.com/Quaerendir/mtop/master/docs/screenshot-lm-studio.png)
+
 - **MODELS** — every downloaded model, loaded ones first: the context it was loaded with and the most it supports, parallel slots, size on disk, quantization, engine
 - **Resources** — CPU and memory of LM Studio's whole process tree, model workers included (RSS on macOS)
 - **LOGS** — the newest file in `~/.lmstudio/server-logs`, without the lines mtop's own polling adds. LM Studio logs no status or latency, so there are no request stats

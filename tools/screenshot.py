@@ -91,7 +91,7 @@ def render(text: str) -> str:
     body = "".join(out)
     return f"""<!doctype html><meta charset="utf-8"><style>
 html,body{{margin:0;background:{BG}}}
-pre{{margin:0;padding:18px 22px;font:15px/1.28 "Hack","DejaVu Sans Mono",monospace;color:{FG};
+pre{{margin:0;padding:18px 22px;font:15px/1.28 "Hack","DejaVu Sans Mono",Menlo,monospace;color:{FG};
 background:{BG};white-space:pre;display:inline-block}}
 </style><pre>{body}</pre>"""
 
@@ -109,6 +109,7 @@ def trim(text: str) -> str:
     return "\n".join([*rows, "", footer]) + "\n"
 
 
+MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 FONT_DIR = "/usr/share/fonts/truetype/dejavu"
 
 
@@ -167,7 +168,7 @@ def main() -> int:
         print("usage: screenshot.py CAPTURE.ansi OUT.png", file=sys.stderr)
         return 2
     src, out = sys.argv[1], sys.argv[2]
-    chrome = next((c for c in ("google-chrome", "chromium", "chromium-browser")
+    chrome = next((c for c in ("google-chrome", "chromium", "chromium-browser", MAC_CHROME)
                    if shutil.which(c)), None)
     with open(src, encoding="utf-8", errors="replace") as f:
         capture = f.read()
@@ -182,6 +183,7 @@ def main() -> int:
         with open(html_path, "w") as f:
             f.write(render(trim(capture)))
         subprocess.run([chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+                        f"--user-data-dir={td}/profile",
                         "--force-device-scale-factor=2", "--window-size=1300,800",
                         f"--screenshot={png_path}", f"file://{html_path}"],
                        check=True, capture_output=True)
