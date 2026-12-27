@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mtop — htop for local AI inference</title>
-<meta name="description" content="A curses TUI that monitors local AI inference: Ollama, llama-swap/vLLM and ComfyUI — models, GPU and the server, in Docker, Podman or bare-metal. Zero flicker, zero dependencies beyond Python 3.10+.">
+<meta name="description" content="A curses TUI that monitors local AI inference: Ollama, llama-swap/vLLM, LM Studio and ComfyUI — models, GPU and the server, in Docker, Podman or bare-metal. Zero flicker, zero dependencies beyond Python 3.10+.">
 <meta name="theme-color" content="#1b1d2b">
 <meta name="google-site-verification" content="T-cp-IRN81J7TN_UJq7KkF1YVp6IoUz4pVhKdunMe3k" />
 <link rel="canonical" href="https://mtop.quaerendir.net/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="mtop — htop for local AI inference">
-<meta property="og:description" content="Terminal monitor for Ollama, llama-swap/vLLM and ComfyUI: loaded models, per-runner inference config, live job progress, GPU (NVIDIA / AMD / Intel / Apple), logs. Pure stdlib Python.">
+<meta property="og:description" content="Terminal monitor for Ollama, llama-swap/vLLM, LM Studio and ComfyUI: loaded models, per-runner inference config, live job progress, GPU (NVIDIA / AMD / Intel / Apple), logs. Pure stdlib Python.">
 <meta property="og:url" content="https://mtop.quaerendir.net/">
 <meta property="og:image" content="https://mtop.quaerendir.net/social-preview.png">
 <meta property="og:image:width" content="1280">
@@ -37,7 +37,7 @@
 <main id="top">
 
 <section class="hero">
-  <p class="eyebrow">terminal monitor · Ollama · llama-swap / vLLM · ComfyUI · MIT</p>
+  <p class="eyebrow">terminal monitor · Ollama · llama-swap / vLLM · LM Studio · ComfyUI · MIT</p>
   <h1><span class="g">htop</span> for local <span class="p">AI inference</span></h1>
   <p class="lead">See which models are loaded, how much VRAM they eat, what context the runners really negotiated, how far the render has got, and whether the server is healthy — from the SSH session you're already in. Zero flicker, zero dependencies beyond Python&nbsp;3.10.</p>
 
@@ -101,7 +101,7 @@
 </section>
 
 <section id="backends">
-  <h2>Three backends</h2>
+  <h2>Four backends</h2>
   <p class="sectionlead">The same layout — header, resources, GPU, models, runners, config, logs — fed by whichever server you run. <code>--mode auto</code> finds it; <code>--backend</code> picks the kind.</p>
 
   <div class="backend">
@@ -124,6 +124,15 @@
 
   <div class="backend">
     <div class="btext">
+      <h3><span class="tag">--backend lm-studio</span> LM Studio</h3>
+      <p>Every downloaded model, the loaded ones first, with context, parallel slots, size, quantization and engine. CPU and memory of the whole app, model workers included, and its server log. Needs LM Studio 0.4+ with the server on: <code>lms server start</code>.</p>
+      <pre><code>mtop --backend lm-studio</code></pre>
+    </div>
+    <p class="bnote">Tested on macOS (Apple Silicon).</p>
+  </div>
+
+  <div class="backend">
+    <div class="btext">
       <h3><span class="tag">--backend comfyui</span> ComfyUI</h3>
       <p>Not a model server, so mtop reads the workflow: the models of the running and recent jobs, <strong>live progress</strong> — node, step x/y, ETA — from the websocket, the queue, the GPU memory ComfyUI holds, and the <code>/models</code> catalog.</p>
       <pre><code>mtop --backend comfyui</code></pre>
@@ -134,7 +143,7 @@
 
 <section id="control">
   <h2>Control</h2>
-  <p class="sectionlead"><code>--control</code> turns the monitor into a small console. Arrow keys select a model; <kbd>s</kbd> unloads it, <kbd>t</kbd> keeps it loaded longer, <kbd>L</kbd> loads one, <kbd>P</kbd> pulls by name with live bytes, speed and ETA. For ComfyUI: cancel the job, clear the queue, free the models. Every action asks first.</p>
+  <p class="sectionlead"><code>--control</code> turns the monitor into a small console. Arrow keys select a model; <kbd>s</kbd> unloads it, <kbd>t</kbd> keeps it loaded longer, <kbd>L</kbd> loads one, <kbd>P</kbd> pulls by name with live bytes, speed and ETA. For LM Studio: load and unload. For ComfyUI: cancel the job, clear the queue, free the models. Every action asks first.</p>
   <img class="demo" src="demo-control.gif" width="1329" height="874" loading="lazy" alt="mtop --control on a DGX Spark: two models loaded from the picker, one kept loaded for 2h, the help overlay, a model pulled with live progress, one stopped">
   <p class="caption">Real time, recorded on a DGX Spark. The <a href="https://github.com/Quaerendir/mtop/blob/master/docs/demo-control.cast">asciinema cast</a> is in the repo.</p>
 </section>
@@ -171,6 +180,7 @@ OLLAMA_API_KEY=… mtop -u https://ollama.internal --cacert /etc/ssl/internal-ca
 
 <span class="c"># other backends, and model actions</span>
 mtop --backend llama-swap
+mtop --backend lm-studio --control
 mtop --backend comfyui --control
 
 <span class="c"># one-shot JSON for scripts, NDJSON stream, Prometheus textfile</span>
@@ -203,7 +213,7 @@ mtop --prometheus --watch -i 15 -o /var/lib/node_exporter/textfile_collector/mto
     <tr><td>WSL2</td><td class="warn">partial</td><td>needs Docker + nvidia-container-toolkit</td></tr>
   </table>
   </div>
-  <p class="note">Requires Python 3.10+. Docker/Podman socket access is enough — the CLI is optional. Verified against Ollama, llama-swap + vLLM / SGLang and ComfyUI on an NVIDIA GB10.</p>
+  <p class="note">Requires Python 3.10+. Docker/Podman socket access is enough — the CLI is optional. Verified against Ollama, llama-swap + vLLM / SGLang and ComfyUI on an NVIDIA GB10, and LM Studio on an Apple M5 Pro.</p>
 </section>
 
 </main>
