@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.0 — 2026-12-27
 
 ### Added
 - **LM Studio backend.** `--backend lm-studio` lists the downloaded models from
