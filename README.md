@@ -45,6 +45,7 @@ It also watches [llama-swap](https://github.com/mostlygeek/llama-swap) fronting 
 - **Several instances at once** — repeat `-u`; each remote gets its own LOADED MODELS table. Two Ollama instances on a mixed CUDA + ROCm host, or a fleet of remote boxes, on one screen
 - **Behind a reverse proxy** — `-H 'Authorization: Bearer …'`, `$OLLAMA_API_KEY`, basic auth in the URL, `--insecure` / `--cacert` for private certificates
 - **llama-swap + vLLM** — `--backend llama-swap`: the whole model catalog with state, port and TTL, the `vllm serve` or SGLang flags of each running model, the user-level systemd unit and its journal
+- **LM Studio** — `--backend lm-studio`: downloaded and loaded models with context, size and quantization, process stats, the server log; `--control` loads and unloads
 - **ComfyUI** — `--backend comfyui`: the models of the running and recent jobs, live job progress (node, step x/y, ETA) from its websocket, the queue, the GPU memory ComfyUI holds, the `/models` catalog; `--control` cancels the job, clears the queue, frees the models
 - **Zero external dependencies** — only Python stdlib (`curses`, `urllib`, `json`, `subprocess`)
 
@@ -93,7 +94,8 @@ mtop [-c CONTAINER] [-i INTERVAL] [-u URL ...] [--backend B] [-H HEADER] [--inse
 
 Options:
   -c, --container NAME   Docker container name (default: ollama, or llama-swap for
-                         --backend llama-swap, comfyui for --backend comfyui)
+                         --backend llama-swap, comfyui for --backend comfyui,
+                         lm-studio for --backend lm-studio)
   -m, --mode MODE        Data source: auto|docker|local|api (default: auto)
                          local = bare-metal `ollama serve` (systemd/proc/ps)
                          api   = models only, no host resource stats
@@ -104,11 +106,14 @@ Options:
                          rest are API-only. Optional label: -u rig=http://gpu-rig:11434.
                          Credentials in the URL (https://user:pw@host) become basic auth.
                          With --backend llama-swap the default is http://localhost:8001,
-                         with --backend comfyui http://localhost:8188; $OLLAMA_HOST is
-                         ignored for both.
-      --backend B        Server to monitor: ollama|llama-swap|comfyui (default: ollama)
+                         with --backend comfyui http://localhost:8188, with
+                         --backend lm-studio http://localhost:1234; $OLLAMA_HOST is
+                         ignored for all three.
+      --backend B        Server to monitor: ollama|llama-swap|comfyui|lm-studio
+                         (default: ollama)
   -H, --header 'N: v'    Extra HTTP header for every API request (repeatable);
                          $OLLAMA_API_KEY is sent as 'Authorization: Bearer …' automatically
+                         ($LM_API_TOKEN with --backend lm-studio)
       --insecure         Skip TLS certificate verification for https:// endpoints
       --cacert FILE      CA bundle (PEM) to verify https:// endpoints against
       --runtime RT       How to reach the container runtime: auto|api|cli (default: auto)
@@ -185,6 +190,9 @@ mtop --backend llama-swap -u http://gpu-box:9292
 
 # ComfyUI (container `comfyui` or a `python main.py` from a ComfyUI checkout, API on :8188)
 mtop --backend comfyui
+
+# LM Studio (desktop app or headless, API on :1234 — turn it on with `lms server start`)
+mtop --backend lm-studio
 
 # Using OLLAMA_HOST environment variable
 export OLLAMA_HOST=http://gpu-rig:11434
@@ -290,6 +298,17 @@ Only `in use` models count as loaded for `mtop_models_loaded`.
 Defaults follow the backend: the API is `http://localhost:8188` and the container name `comfyui`. Pass `-u` / `-c` for anything else. Not available: the raw `ollama ps` table (`o`).
 
 Prometheus adds `mtop_comfyui_info`, `mtop_comfyui_queue_jobs{state}`, `mtop_comfyui_gpu_memory_bytes`, `mtop_comfyui_model_last_used_seconds{model,kind}`, `mtop_comfyui_job_elapsed_seconds{prompt_id}`, `mtop_comfyui_job_progress_ratio{prompt_id,node}` and `mtop_comfyui_websocket_up`. Verified against ComfyUI 0.37.0 in Docker on an NVIDIA GB10: progress, cancel, clear and free on real renders.
+
+## LM Studio
+
+`mtop --backend lm-studio` monitors [LM Studio](https://lmstudio.ai) 0.4 or newer, through its REST API (`/api/v1/models`). The server must be on: `lms server start`, or the switch in the app's Developer tab.
+
+- **MODELS** — every downloaded model, loaded ones first: the context it was loaded with and the most it supports, parallel slots, size on disk, quantization, engine
+- **Resources** — CPU and memory of LM Studio's whole process tree, model workers included (RSS on macOS)
+- **LOGS** — the newest file in `~/.lmstudio/server-logs`, without the lines mtop's own polling adds. LM Studio logs no status or latency, so there are no request stats
+- **`--control`** — `L` loads the selected model with its settings saved in LM Studio (asks first when another model is loaded), `s` unloads it
+
+Not available, because LM Studio does not report it: memory per model, idle TTL, tokens/s, server version, the RUNNERS section. With API authentication on, set `$LM_API_TOKEN`. Tested with 0.4.32 on macOS; finding the process on Linux is untested.
 
 ## Supported Platforms
 

@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.parse
 
+from .lmstudio import LOAD_PATH, UNLOAD_PATH, reply_error
 from .util import fmt_duration, http_error_text, shutdown_stream
 
 UNLOAD_TIMEOUT = 30       # s — a busy server finishes in-flight requests before unloading
@@ -79,6 +80,12 @@ class ModelControl:
     pending queue (`POST /queue {"clear": true}`), `F` unloads every model and
     frees the cache (`POST /free`). They act on the primary endpoint.
 
+    With LM Studio the cursor walks every downloaded model. Load is
+    `POST /api/v1/models/load` with the model key only, so LM Studio applies
+    the model's own saved settings; stop is `POST /api/v1/models/unload` with
+    the instance id. Models stay loaded side by side, so a load next to
+    another one asks first: both have to fit in memory.
+
     Pull (`P`, Ollama only) asks for a name and streams `POST /api/pull`.
     It runs beside the other actions — a 70 GB download should not block a
     stop — one pull at a time, and `X` cancels it by closing the stream,
@@ -90,6 +97,8 @@ class ModelControl:
         self.endpoints = endpoints
         self.on_done = on_done              # called after an action; the UI's refresh
         self.swap = backend == "llama-swap"
+        self.lms = backend == "lm-studio"
+        self.catalog = self.swap or self.lms    # the table lists unloaded models too
         self.comfy = backend == "comfyui"
         # ComfyUI y/N: (verb, endpoint, what) — see COMFY_ACTIONS
         self.comfy_confirm: tuple[str, int, str] | None = None
@@ -100,7 +109,7 @@ class ModelControl:
         # (endpoint, model, models that may be evicted, limit, limit source)
         self.load_confirm: tuple[int, str, list[str], int, str] | None = None
         self.ttl_target: tuple[int, str] | None = None
-        # llama-swap load: (endpoint, model, running models it would stop)
+        # llama-swap / LM Studio load: (endpoint, model, models already running)
         self.swap_confirm: tuple[int, str, list[str]] | None = None
         self._snap: dict = {}
         self._index = 0
@@ -152,7 +161,7 @@ class ModelControl:
             return
         if not self.selected or self.busy:
             return
-        if self.swap and not self._running(self.selected):
+        if self.catalog and not self._running(self.selected):
             self._say(f"{self.label(self.selected)} is not running", ok=False)
             return
         self.confirm = self.selected
@@ -163,15 +172,18 @@ class ModelControl:
         if self.swap:
             self._say("llama-swap sets each model's TTL in its config", ok=False)
             return
+        if self.lms:
+            self._say("LM Studio's API cannot change a loaded model's TTL", ok=False)
+            return
         if self.selected and not self.busy:
             self.ttl_target = self.selected
 
     def request_load(self) -> None:
         """`L`: the /api/tags picker (Ollama), or the selected catalog entry
-        (llama-swap — its whole catalog is already on screen)."""
+        (llama-swap, LM Studio — the whole catalog is already on screen)."""
         if self.comfy:
             return
-        if not self.swap:
+        if not self.catalog:
             self.open_picker()
             return
         if not self.selected or self.busy:
@@ -253,8 +265,19 @@ class ModelControl:
         if self.swap:
             path = f"/upstream/{urllib.parse.quote(target[1])}/health"
             self._start("Loading", target, None, LOAD_TIMEOUT, request=("GET", path))
+        elif self.lms:
+            key = (self._model(target) or {}).get("key") or target[1]
+            self._lms_start("Loading", target, LOAD_PATH, {"model": key}, LOAD_TIMEOUT)
         else:
             self._start("Loading", target, {}, LOAD_TIMEOUT)
+
+    def _lms_start(self, verb: str, target: tuple[int, str], path: str, body: dict,
+                   timeout: int) -> None:
+        def call():
+            ok, data = self.endpoints[target[0]].post_json(path, body, timeout=timeout)
+            err = reply_error(data) if ok else None     # an unknown path answers 200
+            return (False, err) if err else (ok, data)
+        self._start(verb, target, None, timeout, call=call)
 
     def ttl_key(self, key: int) -> None:
         """1-4 picks a keep-alive from TTL_CHOICES; any other key cancels."""
@@ -290,6 +313,9 @@ class ModelControl:
         elif yes and target and self.swap:
             path = f"/api/models/unload/{urllib.parse.quote(target[1])}"
             self._start("Stopping", target, None, UNLOAD_TIMEOUT, request=("POST", path))
+        elif yes and target and self.lms:
+            self._lms_start("Stopping", target, UNLOAD_PATH, {"instance_id": target[1]},
+                            UNLOAD_TIMEOUT)
         elif yes and target:
             self._start("Stopping", target, {"keep_alive": 0}, UNLOAD_TIMEOUT)
         elif yes and (load or swap):
@@ -307,7 +333,7 @@ class ModelControl:
         reads). Which model Ollama drops is its scheduler's choice, so the
         warning names the candidates, not a victim.
         """
-        if ep != 0 or self.swap:
+        if ep != 0 or self.catalog:
             return None
         limit = max_loaded_models(self._snap)
         if limit is None:
@@ -375,6 +401,9 @@ class ModelControl:
         """`P`: ask for a model name to pull on the selected model's endpoint."""
         if self.swap:
             self._say("llama-swap has no pull: its models come from its config", ok=False)
+            return
+        if self.lms:
+            self._say("Download models in LM Studio or with `lms get`", ok=False)
             return
         if self.pull:
             self._say(f"Already pulling {self.label((self.pull['ep'], self.pull['name']))}",
@@ -574,6 +603,10 @@ class ModelControl:
                     "ask")
         if self.swap_confirm:
             ep, name, others = self.swap_confirm
+            if self.lms:
+                return (f"Load {self.label((ep, name))}? [y/N] — it has to fit in memory "
+                        f"next to {', '.join(others)}",
+                        "ask")
             return (f"Load {self.label((ep, name))}? [y/N] — llama-swap will stop "
                     f"{', '.join(others)} unless its config groups them",
                     "ask")

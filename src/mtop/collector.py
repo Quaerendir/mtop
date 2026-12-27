@@ -24,9 +24,10 @@ from .export import parse_iso, parse_size
 from .gpu import (AmdSysfsProvider, AppleGpuProvider, GpuMonitor, GpuProvider,
                   IntelSysfsProvider, NvidiaSmiProvider, NvmlProvider, RocmSmiProvider,
                   TegraUnifiedProvider)
+from .lmstudio import MODELS_PATH, LmStudioLogs, model_rows, reply_error
 from .logs import (ContainerLogs, FileLogs, JournalLogs, LogSource, line_level, request_stats,
                    strip_ansi)
-from .procfs import (find_comfyui_pid, find_llama_swap_pid, find_ollama_pid,
+from .procfs import (find_comfyui_pid, find_llama_swap_pid, find_lm_studio_pid, find_ollama_pid,
                      host_cpu_count, proc_children_map,
                      process_tree, proc_uptime_sec, read_acpi_thermal, read_proc_cmdline,
                      read_proc_cpu_ticks, read_proc_environ, read_proc_ppid, read_proc_pss_bytes,
@@ -83,6 +84,10 @@ class Collector(threading.Thread):
                    /system_stats, no systemd unit (a `python main.py` from a
                    ComfyUI checkout), no runner processes: ComfyUI runs the
                    models in its own process.
+      lm-studio  — /api/v1/models (downloaded models and their loaded
+                   instances), no version call. The process is the desktop
+                   app or the headless `llmster`; the model workers are its
+                   children, but their argv does not say which model they run.
     """
 
     def __init__(self, container: str, api_url: str, interval: float,
@@ -93,7 +98,7 @@ class Collector(threading.Thread):
                  show_logs: bool = False, log_lines: int = DEFAULT_LOG_LINES,
                  backend: str = "ollama"):
         super().__init__(daemon=True, name="mtop-collector")
-        self.backend = backend              # ollama | llama-swap
+        self.backend = backend              # ollama | llama-swap | comfyui | lm-studio
         self.show_env = show_env
         self.show_logs = show_logs
         self.log_lines = log_lines
@@ -286,13 +291,15 @@ class Collector(threading.Thread):
         if self.backend == "llama-swap":
             return (parse_vllm_argv(args) or parse_sglang_argv(args)
                     or parse_runner_argv(args))
-        if self.backend == "comfyui":
+        if self.backend in ("comfyui", "lm-studio"):
             return None
         return parse_runner_argv(args)
 
     def _detect_local(self) -> bool:
         if self.backend == "comfyui":
             return find_comfyui_pid(self.api_port) is not None
+        if self.backend == "lm-studio":
+            return self._find_lm_studio() is not None
         if self.backend == "llama-swap":
             if IS_LINUX and systemd_llama_swap() is not None:
                 return True
@@ -300,6 +307,11 @@ class Collector(threading.Thread):
         if IS_LINUX and systemd_ollama() is not None:
             return True
         return find_ollama_pid(self.api_port) is not None
+
+    def _find_lm_studio(self) -> int | None:
+        """The local LM Studio; none for a remote `-u` (api_port is None),
+        whose host stats would be this machine's."""
+        return find_lm_studio_pid() if self.api_port is not None else None
 
     def force_slow(self) -> None:
         """Make the next collect() refresh the slow-path caches."""
@@ -476,6 +488,21 @@ class Collector(threading.Thread):
             "models_err": "" if ok else str(data),
         }
 
+    def _lm_studio_result(self, ep: Endpoint) -> dict:
+        """LM Studio's downloaded models, loaded ones first, shaped like
+        `_ps_result`'s output."""
+        ok, data = ep.get_json(MODELS_PATH)
+        rows = model_rows(data) if ok else None
+        err = ""
+        if not ok:
+            err = str(data)
+            if "refused" in err and is_loopback_url(ep.url):
+                err += " — is the server on? `lms server start`"
+        elif rows is None:
+            err = f"no {MODELS_PATH} (LM Studio 0.4+): {reply_error(data) or 'unexpected reply'}"
+        return {**ep.describe(), "models_ok": rows is not None, "models": rows or [],
+                "models_err": err}
+
     def _ttl_left(self, ep: Endpoint, m: dict) -> None:
         """`ttl_left` (s) and an Ollama-style `expires_at` for a ready model
         whose last use the event stream has seen; absent otherwise."""
@@ -604,6 +631,8 @@ class Collector(threading.Thread):
     def _fetch_one(self, ep: Endpoint) -> dict:
         if self.backend == "comfyui":
             return self._comfyui_result(ep)
+        if self.backend == "lm-studio":
+            return self._lm_studio_result(ep)
         return (self._llama_swap_result(ep) if self.backend == "llama-swap"
                else self._ps_result(ep))
 
@@ -659,8 +688,11 @@ class Collector(threading.Thread):
         all, keep whatever answered; the rest is read on a later slow cycle.
         llama-swap answers the same path with {"version": "v256", ...} in
         current builds; an older one that 404s is not asked again. ComfyUI
-        has it as `system.comfyui_version` in /system_stats.
+        has it as `system.comfyui_version` in /system_stats. LM Studio has no
+        such call, and would log an error for each attempt.
         """
+        if self.backend == "lm-studio":
+            return
         def one(ep: Endpoint) -> tuple[str, str | None]:
             if self.backend == "comfyui":
                 ok, stats = ep.get_json("/system_stats", timeout=3)
@@ -715,6 +747,8 @@ class Collector(threading.Thread):
     def _build_log_source(self, mode: str) -> LogSource | None:
         if mode == "docker" and self.runtime is not None:
             return ContainerLogs(self.runtime, self.container)
+        if mode == "local" and self.backend == "lm-studio":
+            return LmStudioLogs()
         if mode == "local" and IS_LINUX and self.backend != "comfyui":
             swap = self.backend == "llama-swap"
             if (systemd_llama_swap() if swap else systemd_ollama()) is None:
@@ -754,8 +788,10 @@ class Collector(threading.Thread):
             "source": src.name, "ok": True, "error": "",
             "lines": [{"ts": ts, "text": text, "level": line_level(text)}
                       for ts, text in lines[-self.log_lines:]],
-            # ComfyUI logs no access lines: the stats would always read zero.
-            "requests": None if self.backend == "comfyui" else request_stats(lines),
+            # ComfyUI and LM Studio log no access lines with a status and a
+            # latency: the stats would always read zero.
+            "requests": (None if self.backend in ("comfyui", "lm-studio")
+                         else request_stats(lines)),
         }
 
     def _server_info(self, mode: str, pid: int | None) -> dict:
@@ -772,7 +808,7 @@ class Collector(threading.Thread):
                 info["env"], info["env_source"] = inference_env(pairs), "process"
                 if self.backend == "llama-swap":
                     self._add_runner_env(info)
-            elif self.backend != "comfyui":         # no unit to fall back on
+            elif self.backend not in ("comfyui", "lm-studio"):  # no unit to fall back on
                 sd = (systemd_environment("llama-swap.service", user=True)
                      if self.backend == "llama-swap" else systemd_environment())
                 if sd is not None:
@@ -820,12 +856,16 @@ class Collector(threading.Thread):
             pid = find_comfyui_pid(self.api_port)
             if pid is not None:
                 status = "running"
+        elif self.backend == "lm-studio":
+            pid = self._find_lm_studio()
+            if pid is not None:
+                status = "running"
         elif IS_LINUX:
             sd = systemd_llama_swap() if is_swap else systemd_ollama()
             if sd is not None:
                 status, pid, cpu_limit = sd
                 pid = pid or None
-        if pid is None and self.backend != "comfyui":
+        if pid is None and self.backend not in ("comfyui", "lm-studio"):
             pid = (find_llama_swap_pid(self.api_port) if is_swap
                   else find_ollama_pid(self.api_port))
             if pid is not None:

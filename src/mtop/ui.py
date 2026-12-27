@@ -287,11 +287,14 @@ def render_header(win, y: int, snap: dict, stale: bool) -> int:
             # Not the tree size: llama-swap keeps an nvidia-smi child, and a
             # vLLM server has its own EngineCore/compile workers below it.
             nrun = len(stats.get("runners") or [])
+        elif backend == "lm-studio":
+            nrun = 0                     # its children are mostly app helpers
         else:
             nrun = (stats.get("procs") or 1) - 1
         runners = f" +{nrun}r" if nrun > 0 else ""
         label, verb = {"llama-swap": ("llama-swap: ", ""),
-                       "comfyui": ("comfyui: ", "")}.get(backend, ("ollama: ", "serve"))
+                       "comfyui": ("comfyui: ", ""),
+                       "lm-studio": ("lm-studio: ", "")}.get(backend, ("ollama: ", "serve"))
         field(label, status_icon + (f"{verb} · pid {pid}{runners}".strip(" ·")
                                     if pid else (verb or "running")),
               status_attr)
@@ -476,7 +479,8 @@ def acpi_color(acpi: dict) -> int:
     return C_DIM
 
 
-SERVER_NAMES = {"ollama": "Ollama", "llama-swap": "llama-swap", "comfyui": "ComfyUI"}
+SERVER_NAMES = {"ollama": "Ollama", "llama-swap": "llama-swap", "comfyui": "ComfyUI",
+                "lm-studio": "LM Studio"}
 
 
 def render_models(win, y: int, snap: dict,
@@ -495,6 +499,8 @@ def render_models(win, y: int, snap: dict,
             return render_llama_swap_models_table(win, y, ep, title, name)
         if backend == "comfyui":
             return render_comfyui_models_table(win, y, ep, title)
+        if backend == "lm-studio":
+            return render_lm_studio_models_table(win, y, ep, title, name)
         return render_models_table(win, y, ep, title, name)
 
     title = " LOADED MODELS " if backend == "ollama" else " MODELS "
@@ -657,6 +663,38 @@ def render_comfyui_models_table(win, y: int, ep: dict, title: str) -> int:
     y = draw_table(win, y, 3, headers, rows, col_widths,
                    hdr_attr=curses.color_pair(C_TABLE_HDR) | curses.A_BOLD,
                    row_attr=curses.color_pair(C_OK))
+    return y + 1
+
+
+def render_lm_studio_models_table(win, y: int, ep: dict, title: str,
+                                  selected_name: str | None = None) -> int:
+    """LM Studio: every downloaded model, the loaded ones first. CTX is the
+    context a model was loaded with, MAX CTX what it supports; SIZE is the
+    model on disk — the API does not report memory in use."""
+    y = section_header(win, y, title)
+
+    if not ep.get("models_ok", False):
+        y = safe_addstr(win, y, 3, f"API error: {ep.get('models_err', '?')}",
+                        curses.color_pair(C_ERR))
+        return y + 1
+    models = ep.get("models", [])
+    if not models:
+        y = safe_addstr(win, y, 3, "No models downloaded",
+                        curses.color_pair(C_WARN) | curses.A_DIM)
+        return y + 1
+
+    headers = ["MODEL", "STATE", "CTX", "MAX CTX", "PAR", "SIZE", "QUANT", "ENGINE"]
+    col_widths = [40, 9, 8, 8, 4, 9, 9, 12]
+    rows = [[m.get("name", "?"), m.get("state", ""), str(m.get("context_length") or "—"),
+             str(m.get("max_context_length") or "—"), str(m.get("parallel") or "—"),
+             bytes_to_gib(m["size"]) + " G" if m.get("size") else "—",
+             (m.get("details") or {}).get("quantization_level") or "—",
+             m.get("engine") or m.get("format") or "—"] for m in models]
+    names = [m.get("name", "?") for m in models]
+    y = draw_table(win, y, 3, headers, rows, col_widths,
+                   hdr_attr=curses.color_pair(C_TABLE_HDR) | curses.A_BOLD,
+                   row_attr=curses.color_pair(C_OK),
+                   selected=names.index(selected_name) if selected_name in names else None)
     return y + 1
 
 
@@ -839,8 +877,8 @@ def render_server_config(win, y: int, snap: dict) -> int:
     environment, `systemd` is only what the unit and its drop-ins declare.
     """
     server = snap.get("server") or {}
-    if snap.get("mode") == "api":
-        return y
+    if snap.get("mode") == "api" or snap.get("backend") == "lm-studio":
+        return y                         # LM Studio is configured in its app, not by env
     y = section_header(win, y, " SERVER CONFIG ")
     env = server.get("env") or {}
     source = server.get("env_source")
@@ -932,7 +970,7 @@ def footer_groups(interval: float, raw_ps: bool, can_raw_ps: bool, runners: bool
     when the terminal is too narrow; `? help` always stays.
     """
     groups = [[("q", "quit", None), ("+-", f"{interval:.1f}s", None)]]
-    if control == "llama-swap":
+    if control in ("llama-swap", "lm-studio"):
         groups.append([("↑↓", "select", None), ("s", "stop", None), ("L", "load", None)])
     elif control == "comfyui":
         groups.append([("s", "cancel job", None), ("C", "clear queue", None),
@@ -1027,7 +1065,7 @@ def help_lines(interval: float, raw_ps: bool, can_raw_ps: bool, runners: bool, e
         rows += [("", "MODELS (--control)"),
                  ("↑  ↓", "select a model"),
                  ("s", "stop (unload) the selected model")]
-        if control == "llama-swap":
+        if control in ("llama-swap", "lm-studio"):
             rows += [("L", "load the selected catalog entry")]
         else:
             rows += [("t", "keep the selected model loaded (30m / 2h / 24h / forever)"),
@@ -1290,8 +1328,8 @@ def curses_main(stdscr, args):
             elif not source_up and not models_ok:
                 # source (container/process) is down AND the API isn't answering
                 subj = (f"Container '{args.container}'" if mode == "docker"
-                        else "Ollama process" if mode == "local"
-                        else "Ollama")
+                        else f"{SERVER_NAMES[backend]} process" if mode == "local"
+                        else SERVER_NAMES[backend])
                 y = safe_addstr(stdscr, y + 1, 3,
                                 f"{subj} is {status}. Waiting...",
                                 curses.color_pair(C_ERR) | curses.A_BOLD)
