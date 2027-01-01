@@ -349,6 +349,30 @@ def find_lm_studio_pid() -> int | None:
     return min(pids, key=proc_starttime_ticks) if pids else None
 
 
+def find_strata_pid(port: int | None = None) -> int | None:
+    """Find the Strata server PID (`python -m serve.server ... --port N`); the
+    engine and the picture reader are its children. With a `port`, a server
+    whose command line names another one is not it."""
+    def matches(args: list[str]) -> bool:
+        if "serve.server" not in args:
+            return False
+        given = args[args.index("--port") + 1:][:1] if "--port" in args else []
+        return not port or not given or given == [str(port)]
+
+    if IS_DARWIN:
+        ok, out = run_cmd(["ps", "-axo", "pid=,args="], timeout=3)
+        for line in out.splitlines() if ok else []:
+            f = line.split()
+            if f and f[0].isdigit() and matches(f[1:]):
+                return int(f[0])
+        return None
+    if not os.path.isdir("/proc"):
+        return None
+    pids = [int(e) for e in os.listdir("/proc")
+            if e.isdigit() and matches(read_proc_cmdline(int(e)) or [])]
+    return min(pids, key=proc_starttime_ticks) if pids else None
+
+
 def parse_systemd_show(out: str) -> tuple[str, int, float | None] | None:
     """Normalize `systemctl show` output to (status, main_pid, cpu_limit).
 

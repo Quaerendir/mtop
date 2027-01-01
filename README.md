@@ -16,7 +16,7 @@ There are web dashboards, Prometheus exporters, and chat TUIs for Ollama. But th
 
 `mtop` fills that gap. One file, one command, pure stdlib Python. It auto-detects whether Ollama runs in a Docker/Podman container or as a bare-metal process (systemd or a manual `ollama serve`) and monitors it either way.
 
-It also watches [llama-swap](https://github.com/mostlygeek/llama-swap) fronting vLLM or SGLang (`--backend llama-swap`), with the same host, GPU and runner views. See [llama-swap + vLLM](#llama-swap--vllm). And [ComfyUI](https://github.com/comfyanonymous/ComfyUI) (`--backend comfyui`): the models its jobs load, live job progress with ETA, the queue and the model catalog, with `--control` to cancel, clear and free. See [ComfyUI](#comfyui). And [LM Studio](https://lmstudio.ai) (`--backend lm-studio`): the downloaded and loaded models, with `--control` to load and unload. See [LM Studio](#lm-studio).
+It also watches [llama-swap](https://github.com/mostlygeek/llama-swap) fronting vLLM or SGLang (`--backend llama-swap`), with the same host, GPU and runner views. See [llama-swap + vLLM](#llama-swap--vllm). And [ComfyUI](https://github.com/comfyanonymous/ComfyUI) (`--backend comfyui`): the models its jobs load, live job progress with ETA, the queue and the model catalog, with `--control` to cancel, clear and free. See [ComfyUI](#comfyui). And [LM Studio](https://lmstudio.ai) (`--backend lm-studio`): the downloaded and loaded models, with `--control` to load and unload. See [LM Studio](#lm-studio). Support for [Strata](https://github.com/Niko1221/Strata) (`--backend strata`) is **experimental**. See [Strata](#strata-experimental).
 
 ## Features
 
@@ -46,6 +46,7 @@ It also watches [llama-swap](https://github.com/mostlygeek/llama-swap) fronting 
 - **Behind a reverse proxy** — `-H 'Authorization: Bearer …'`, `$OLLAMA_API_KEY`, basic auth in the URL, `--insecure` / `--cacert` for private certificates
 - **llama-swap + vLLM** — `--backend llama-swap`: the whole model catalog with state, port and TTL, the `vllm serve` or SGLang flags of each running model, the user-level systemd unit and its journal
 - **LM Studio** — `--backend lm-studio`: downloaded and loaded models with context, size and quantization, process stats, the server log; `--control` loads and unloads
+- **Strata (experimental)** — `--backend strata`: the model, live tokens/s and prompt progress, totals, process stats; monitoring only
 - **ComfyUI** — `--backend comfyui`: the models of the running and recent jobs, live job progress (node, step x/y, ETA) from its websocket, the queue, the GPU memory ComfyUI holds, the `/models` catalog; `--control` cancels the job, clears the queue, frees the models
 - **Zero external dependencies** — only Python stdlib (`curses`, `urllib`, `json`, `subprocess`)
 
@@ -95,7 +96,8 @@ mtop [-c CONTAINER] [-i INTERVAL] [-u URL ...] [--backend B] [-H HEADER] [--inse
 Options:
   -c, --container NAME   Docker container name (default: ollama, or llama-swap for
                          --backend llama-swap, comfyui for --backend comfyui,
-                         lm-studio for --backend lm-studio)
+                         lm-studio for --backend lm-studio, strata for
+                         --backend strata)
   -m, --mode MODE        Data source: auto|docker|local|api (default: auto)
                          local = bare-metal `ollama serve` (systemd/proc/ps)
                          api   = models only, no host resource stats
@@ -107,13 +109,15 @@ Options:
                          Credentials in the URL (https://user:pw@host) become basic auth.
                          With --backend llama-swap the default is http://localhost:8001,
                          with --backend comfyui http://localhost:8188, with
-                         --backend lm-studio http://localhost:1234; $OLLAMA_HOST is
-                         ignored for all three.
-      --backend B        Server to monitor: ollama|llama-swap|comfyui|lm-studio
-                         (default: ollama)
+                         --backend lm-studio http://localhost:1234, with
+                         --backend strata http://localhost:8080; $OLLAMA_HOST is
+                         ignored for all four.
+      --backend B        Server to monitor: ollama|llama-swap|comfyui|lm-studio|strata
+                         (default: ollama; strata is experimental)
   -H, --header 'N: v'    Extra HTTP header for every API request (repeatable);
                          $OLLAMA_API_KEY is sent as 'Authorization: Bearer …' automatically
-                         ($LM_API_TOKEN with --backend lm-studio)
+                         ($LM_API_TOKEN with --backend lm-studio,
+                         $STRATA_API_KEY with --backend strata)
       --insecure         Skip TLS certificate verification for https:// endpoints
       --cacert FILE      CA bundle (PEM) to verify https:// endpoints against
       --runtime RT       How to reach the container runtime: auto|api|cli (default: auto)
@@ -193,6 +197,9 @@ mtop --backend comfyui
 
 # LM Studio (desktop app or headless, API on :1234 — turn it on with `lms server start`)
 mtop --backend lm-studio
+
+# Strata, experimental (API on :8080, started with `strata launch`)
+mtop --backend strata
 
 # Using OLLAMA_HOST environment variable
 export OLLAMA_HOST=http://gpu-rig:11434
@@ -311,6 +318,20 @@ Prometheus adds `mtop_comfyui_info`, `mtop_comfyui_queue_jobs{state}`, `mtop_com
 - **`--control`** — `L` loads the selected model with its settings saved in LM Studio (asks first when another model is loaded), `s` unloads it
 
 Not available, because LM Studio does not report it: memory per model, idle TTL, tokens/s, server version, the RUNNERS section. With API authentication on, set `$LM_API_TOKEN`. Tested with 0.4.32 on macOS; finding the process on Linux is untested.
+
+## Strata (experimental)
+
+> **Experimental.** Strata is a young project and its API changes between releases. A field that goes missing shows as `—`; please report what breaks.
+
+`mtop --backend strata` monitors a [Strata](https://github.com/Niko1221/Strata) server through `/v1/status` and `/metrics`. The default address is `http://localhost:8080`; pass `-u` for another one.
+
+- **MODELS** — the model the server is set up for: loaded or not, context, parallel requests, KV format, drafting, picture input
+- **Activity** — prompt progress, or tokens generated with live tokens/s, and the queue; when idle, the speed of the last answer. Below it the totals since the start: requests, prompt and generated tokens, the share of draft tokens accepted
+- **Resources** — CPU and memory of the server's process tree, engine included (RSS on macOS). On Apple Silicon the GPU's MEM bar can fall to almost nothing while the model is loaded but idle; the process memory is the better guide
+
+Monitoring only: `--control` is refused, and the log is not read (`strata logs` shows it). `/metrics` also lists recent requests and their callers; mtop keeps only counters and speeds, so these do not appear in `--json` or Prometheus output. With an API key on, set `$STRATA_API_KEY`.
+
+Prometheus adds `mtop_strata_info`, `mtop_strata_queued_requests`, `mtop_strata_generation_tokens_per_second`, `mtop_strata_prompt_progress_ratio` and the counters `mtop_strata_{requests,prompt_tokens,prompt_tokens_reused,output_tokens,draft_tokens_offered,draft_tokens_accepted}_total`. Tested with Strata 0.2.48 on an Apple M5 Pro; finding the process on Linux is untested.
 
 ## Supported Platforms
 

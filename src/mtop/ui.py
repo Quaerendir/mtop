@@ -287,14 +287,15 @@ def render_header(win, y: int, snap: dict, stale: bool) -> int:
             # Not the tree size: llama-swap keeps an nvidia-smi child, and a
             # vLLM server has its own EngineCore/compile workers below it.
             nrun = len(stats.get("runners") or [])
-        elif backend == "lm-studio":
-            nrun = 0                     # its children are mostly app helpers
+        elif backend in ("lm-studio", "strata"):
+            nrun = 0                     # its children are mostly helpers
         else:
             nrun = (stats.get("procs") or 1) - 1
         runners = f" +{nrun}r" if nrun > 0 else ""
         label, verb = {"llama-swap": ("llama-swap: ", ""),
                        "comfyui": ("comfyui: ", ""),
-                       "lm-studio": ("lm-studio: ", "")}.get(backend, ("ollama: ", "serve"))
+                       "lm-studio": ("lm-studio: ", ""),
+                       "strata": ("strata: ", "")}.get(backend, ("ollama: ", "serve"))
         field(label, status_icon + (f"{verb} · pid {pid}{runners}".strip(" ·")
                                     if pid else (verb or "running")),
               status_attr)
@@ -480,7 +481,7 @@ def acpi_color(acpi: dict) -> int:
 
 
 SERVER_NAMES = {"ollama": "Ollama", "llama-swap": "llama-swap", "comfyui": "ComfyUI",
-                "lm-studio": "LM Studio"}
+                "lm-studio": "LM Studio", "strata": "Strata"}
 
 
 def render_models(win, y: int, snap: dict,
@@ -501,6 +502,8 @@ def render_models(win, y: int, snap: dict,
             return render_comfyui_models_table(win, y, ep, title)
         if backend == "lm-studio":
             return render_lm_studio_models_table(win, y, ep, title, name)
+        if backend == "strata":
+            return render_strata_models_table(win, y, ep, title)
         return render_models_table(win, y, ep, title, name)
 
     title = " LOADED MODELS " if backend == "ollama" else " MODELS "
@@ -698,6 +701,81 @@ def render_lm_studio_models_table(win, y: int, ep: dict, title: str,
     return y + 1
 
 
+def strata_activity_lines(act: dict) -> list[tuple[str, str]]:
+    """(text, kind) lines, kind ok / warn / dim: the request in progress (or the
+    last answer's speed), then the totals. A value Strata left out is skipped."""
+    def rate(v) -> str:
+        return f"{v:.1f} tok/s" if v is not None else ""
+
+    def join(*parts: str) -> str:
+        return " · ".join(p for p in parts if p)
+
+    state = act.get("state")
+    elapsed = fmt_duration(act["elapsed"]) if act.get("elapsed") is not None else ""
+    queued = f"{act['queued']} queued" if act.get("queued") else ""
+    if state == "reading":
+        read, total = act.get("prompt_read"), act.get("prompt_total")
+        bar = ""
+        if read is not None and total:
+            frac = max(0.0, min(1.0, read / total))
+            filled = int(frac * 16)
+            bar = f" [{'█' * filled}{'░' * (16 - filled)}] {read}/{total} {frac * 100:3.0f}%"
+        lines = [(join("reading prompt" + bar, rate(act.get("prefill_tok_s")), elapsed, queued),
+                  "warn")]
+    elif state == "generating":
+        made, limit = act.get("generated"), act.get("max_tokens")
+        count = "" if made is None else f" {made}/{limit} tokens" if limit else f" {made} tokens"
+        lines = [(join("generating" + count, rate(act.get("tok_s")), elapsed, queued), "ok")]
+    else:
+        last, prompt = rate(act.get("last_tok_s")), rate(act.get("last_prefill_tok_s"))
+        lines = [(join(state or "state unknown", last and f"last answer {last}",
+                       prompt and f"its prompt {prompt}", queued), "dim")]
+
+    t = act.get("totals") or {}
+    if t.get("requests") is not None:
+        up = act.get("uptime_sec")
+        offered, accepted = t.get("drafts_offered"), t.get("drafts_accepted")
+        reused = f" ({t['reused']} reused)" if t.get("reused") else ""
+        lines.append((join(
+            f"since start{f' ({fmt_duration(up)})' if up is not None else ''}: "
+            f"{t['requests']} request{'' if t['requests'] == 1 else 's'}",
+            f"{t['prompt_tokens']} prompt tokens{reused}"
+            if t.get("prompt_tokens") is not None else "",
+            f"{t['output_tokens']} generated" if t.get("output_tokens") is not None else "",
+            f"drafts accepted {accepted / offered * 100:.0f}%"
+            if offered and accepted is not None else ""), "dim"))
+    return lines
+
+
+def render_strata_models_table(win, y: int, ep: dict, title: str) -> int:
+    """Strata (experimental): the one model it serves, what it is doing now and
+    its totals. The API reports no size; the server's memory is in RESOURCES."""
+    y = section_header(win, y, title)
+
+    if not ep.get("models_ok", False):
+        y = safe_addstr(win, y, 3, f"API error: {ep.get('models_err', '?')}",
+                        curses.color_pair(C_ERR))
+        return y + 1
+    for text, kind in strata_activity_lines(ep.get("activity") or {}):
+        y = safe_addstr(win, y, 3, text, {
+            "ok": curses.color_pair(C_OK) | curses.A_BOLD,
+            "warn": curses.color_pair(C_WARN)}.get(kind, curses.color_pair(C_DIM)))
+    models = ep.get("models", [])
+    if not models:
+        y = safe_addstr(win, y, 3, "No model set up", curses.color_pair(C_WARN) | curses.A_DIM)
+        return y + 1
+
+    headers = ["MODEL", "STATE", "CTX", "PAR", "KV", "DRAFTING", "IMAGES"]
+    col_widths = [44, 9, 8, 4, 7, 10, 6]
+    rows = [[m.get("name", "?"), m.get("state", ""), str(m.get("context_length") or "—"),
+             str(m.get("parallel") or "—"), m.get("kv") or "—", m.get("drafting") or "—",
+             {True: "yes", False: "no"}.get(m.get("images"), "—")] for m in models]
+    y = draw_table(win, y, 3, headers, rows, col_widths,
+                   hdr_attr=curses.color_pair(C_TABLE_HDR) | curses.A_BOLD,
+                   row_attr=curses.color_pair(C_OK))
+    return y + 1
+
+
 def render_models_table(win, y: int, ep: dict, title: str,
                         selected_name: str | None = None) -> int:
     y = section_header(win, y, title)
@@ -877,8 +955,8 @@ def render_server_config(win, y: int, snap: dict) -> int:
     environment, `systemd` is only what the unit and its drop-ins declare.
     """
     server = snap.get("server") or {}
-    if snap.get("mode") == "api" or snap.get("backend") == "lm-studio":
-        return y                         # LM Studio is configured in its app, not by env
+    if snap.get("mode") == "api" or snap.get("backend") in ("lm-studio", "strata"):
+        return y                         # configured in the app / a run config, not by env
     y = section_header(win, y, " SERVER CONFIG ")
     env = server.get("env") or {}
     source = server.get("env_source")

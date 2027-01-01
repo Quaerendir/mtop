@@ -23,13 +23,16 @@ DEFAULT_CONTAINER = "ollama"
 DEFAULT_CONTAINER_LLAMA_SWAP = "llama-swap"
 DEFAULT_CONTAINER_COMFYUI = "comfyui"
 DEFAULT_CONTAINER_LM_STUDIO = "lm-studio"
+DEFAULT_CONTAINER_STRATA = "strata"
 DEFAULT_INTERVAL = 1.0
 DEFAULT_API_BASE = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
 DEFAULT_API_BASE_LLAMA_SWAP = "http://localhost:8001"
 DEFAULT_API_BASE_COMFYUI = "http://localhost:8188"
 DEFAULT_API_BASE_LM_STUDIO = "http://localhost:1234"
+DEFAULT_API_BASE_STRATA = "http://localhost:8080"
 API_KEY_ENV = "OLLAMA_API_KEY"    # same variable the ollama CLI uses for Bearer auth
 API_KEY_ENV_LM_STUDIO = "LM_API_TOKEN"    # the name LM Studio's docs use
+API_KEY_ENV_STRATA = "STRATA_API_KEY"     # the variable Strata's own server reads
 
 
 def snapshot_healthy(snap: dict) -> bool:
@@ -157,7 +160,8 @@ def main():
                         help=f"Docker container name (default: {DEFAULT_CONTAINER}, or "
                              f"{DEFAULT_CONTAINER_LLAMA_SWAP} for --backend llama-swap, "
                              f"{DEFAULT_CONTAINER_COMFYUI} for --backend comfyui, "
-                             f"{DEFAULT_CONTAINER_LM_STUDIO} for --backend lm-studio)")
+                             f"{DEFAULT_CONTAINER_LM_STUDIO} for --backend lm-studio, "
+                             f"{DEFAULT_CONTAINER_STRATA} for --backend strata)")
     parser.add_argument("-i", "--interval", type=float, default=DEFAULT_INTERVAL,
                         help=f"Refresh interval in seconds (default: {DEFAULT_INTERVAL})")
     parser.add_argument("-u", "--api-url", action="append", dest="api_urls", metavar="URL",
@@ -165,12 +169,14 @@ def main():
                              f"{DEFAULT_API_BASE} for --backend ollama, "
                              f"{DEFAULT_API_BASE_LLAMA_SWAP} for --backend llama-swap, "
                              f"{DEFAULT_API_BASE_COMFYUI} for --backend comfyui, "
-                             f"{DEFAULT_API_BASE_LM_STUDIO} for --backend lm-studio). "
+                             f"{DEFAULT_API_BASE_LM_STUDIO} for --backend lm-studio, "
+                             f"{DEFAULT_API_BASE_STRATA} for --backend strata). "
                              "Repeat for several instances; the "
                              "first is the primary (host stats, runners), the rest are "
                              "API-only. Optional label: -u rig=http://gpu-rig:11434. "
                              "Credentials in the URL become basic auth.")
-    parser.add_argument("--backend", choices=["ollama", "llama-swap", "comfyui", "lm-studio"],
+    parser.add_argument("--backend",
+                        choices=["ollama", "llama-swap", "comfyui", "lm-studio", "strata"],
                         default="ollama",
                         help="Which server this is (default: ollama). ollama: "
                              "/api/ps + /api/version, `ollama.service`, llama.cpp runner "
@@ -179,7 +185,10 @@ def main():
                              "/queue + /history (models of the running and recent jobs) "
                              "and the /models catalog, a `python main.py` from a ComfyUI "
                              "checkout. lm-studio: /api/v1/models (downloaded models and "
-                             "their loaded instances), the desktop app or `llmster`.")
+                             "their loaded instances), the desktop app or `llmster`. "
+                             "strata (EXPERIMENTAL, monitoring only): /v1/status + "
+                             "/metrics of a Strata server (the model, live tokens/s, "
+                             "totals).")
     parser.add_argument("-H", "--header", action="append", default=[], metavar="'Name: value'",
                         help="Extra HTTP header for every API request (repeatable), e.g. "
                              "'Authorization: Bearer ...' for an instance behind a proxy")
@@ -244,8 +253,12 @@ def main():
                         version=f"mtop {__version__}")
     args = parser.parse_args()
     headers: dict[str, str] = {}
-    key = os.environ.get(API_KEY_ENV_LM_STUDIO if args.backend == "lm-studio"
-                         else API_KEY_ENV, "").strip()
+    if args.control and args.backend == "strata":
+        parser.error("--control does not work with --backend strata (experimental, "
+                     "monitoring only)")
+    key = os.environ.get({"lm-studio": API_KEY_ENV_LM_STUDIO,
+                          "strata": API_KEY_ENV_STRATA}.get(args.backend, API_KEY_ENV),
+                         "").strip()
     if key:
         headers["Authorization"] = f"Bearer {key}"
     for h in args.header:
@@ -261,6 +274,7 @@ def main():
             "llama-swap": (DEFAULT_API_BASE_LLAMA_SWAP, DEFAULT_CONTAINER_LLAMA_SWAP),
             "comfyui": (DEFAULT_API_BASE_COMFYUI, DEFAULT_CONTAINER_COMFYUI),
             "lm-studio": (DEFAULT_API_BASE_LM_STUDIO, DEFAULT_CONTAINER_LM_STUDIO),
+            "strata": (DEFAULT_API_BASE_STRATA, DEFAULT_CONTAINER_STRATA),
         }[args.backend]
         if not args.api_urls:
             # $OLLAMA_HOST is meaningless for this backend — don't let a leftover
