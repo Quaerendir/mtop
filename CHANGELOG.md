@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.19.0 — 2027-01-01
 
 ### Added
 - **Strata backend (experimental).** `--backend strata` monitors a
