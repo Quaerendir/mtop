@@ -114,6 +114,16 @@ class _Writer:
         return "\n".join(self.lines) + "\n"
 
 
+STRATA_TOTALS = (
+    ("requests", "mtop_strata_requests_total", "Requests finished"),
+    ("prompt_tokens", "mtop_strata_prompt_tokens_total", "Prompt tokens"),
+    ("reused", "mtop_strata_prompt_tokens_reused_total", "Prompt tokens taken from the cache"),
+    ("output_tokens", "mtop_strata_output_tokens_total", "Tokens generated"),
+    ("drafts_offered", "mtop_strata_draft_tokens_offered_total", "Draft tokens offered"),
+    ("drafts_accepted", "mtop_strata_draft_tokens_accepted_total", "Draft tokens accepted"),
+)
+
+
 def prometheus_text(snap: dict, version: str, now: float | None = None) -> str:
     """Render a snapshot as Prometheus text exposition format (0.0.4)."""
     now = time.time() if now is None else now
@@ -143,7 +153,8 @@ def prometheus_text(snap: dict, version: str, now: float | None = None) -> str:
     w.metric("mtop_llama_swap_info", "llama-swap version per endpoint")
     w.metric("mtop_comfyui_info", "ComfyUI version per endpoint")
     info = {"llama-swap": "mtop_llama_swap_info",
-            "comfyui": "mtop_comfyui_info"}.get(snap.get("backend"), "mtop_ollama_info")
+            "comfyui": "mtop_comfyui_info",
+            "strata": "mtop_strata_info"}.get(snap.get("backend"), "mtop_ollama_info")
     if snap.get("backend") == "comfyui":
         w.metric("mtop_comfyui_queue_jobs",
                  "ComfyUI jobs in the queue (state: running, pending)")
@@ -156,6 +167,15 @@ def prometheus_text(snap: dict, version: str, now: float | None = None) -> str:
         w.metric("mtop_comfyui_job_progress_ratio",
                  "Steps done / steps of the running job's current node (from /ws)")
         w.metric("mtop_comfyui_websocket_up", "1 while mtop follows the endpoint's /ws")
+    if snap.get("backend") == "strata":
+        w.metric("mtop_strata_info", "Strata engine version per endpoint (experimental)")
+        w.metric("mtop_strata_queued_requests", "Requests waiting for the engine")
+        w.metric("mtop_strata_generation_tokens_per_second",
+                 "Speed of the answer being generated; 0 when none is")
+        w.metric("mtop_strata_prompt_progress_ratio",
+                 "Tokens read / tokens of the prompt being read")
+        for _, name, help_ in STRATA_TOTALS:
+            w.metric(name, help_ + " since the Strata server started", "counter")
     w.metric("mtop_models_loaded", "Models currently loaded on the endpoint")
     w.metric("mtop_model_size_bytes", "Total size of a loaded model")
     w.metric("mtop_model_vram_bytes", "Portion of a loaded model in accelerator memory")
@@ -182,6 +202,17 @@ def prometheus_text(snap: dict, version: str, now: float | None = None) -> str:
                          round(job["value"] / job["max"], 4))
         if ep.get("websocket") is not None:
             w.sample("mtop_comfyui_websocket_up", e, 1 if ep["websocket"] == "connected" else 0)
+        act = ep.get("activity")
+        if act:
+            w.sample("mtop_strata_queued_requests", e, num(act.get("queued")))
+            if act.get("state"):
+                w.sample("mtop_strata_generation_tokens_per_second", e,
+                         num(act.get("tok_s")) if act["state"] == "generating" else 0)
+            if act.get("prompt_read") is not None and act.get("prompt_total"):
+                w.sample("mtop_strata_prompt_progress_ratio", e,
+                         round(act["prompt_read"] / act["prompt_total"], 4))
+            for key, name, _ in STRATA_TOTALS:
+                w.sample(name, e, num((act.get("totals") or {}).get(key)))
         for m in ep.get("models") or []:
             t = parse_iso(m.get("last_used") or "")
             if t is not None:

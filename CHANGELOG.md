@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Strata backend (experimental).** `--backend strata` monitors a
+  [Strata](https://github.com/Niko1221/Strata) server: the model with its
+  context, KV format and drafting, live tokens/s and prompt progress, totals
+  since the start, and the CPU and memory of its process tree. Monitoring only:
+  `--control` is refused and the log is not read. Strata's API still changes
+  between releases, so fields may go missing.
+
 ## 0.18.0 — 2026-12-27
 
 ### Added

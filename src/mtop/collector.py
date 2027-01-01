@@ -28,7 +28,7 @@ from .lmstudio import MODELS_PATH, LmStudioLogs, model_rows, reply_error
 from .logs import (ContainerLogs, FileLogs, JournalLogs, LogSource, line_level, request_stats,
                    strip_ansi)
 from .procfs import (find_comfyui_pid, find_llama_swap_pid, find_lm_studio_pid, find_ollama_pid,
-                     host_cpu_count, proc_children_map,
+                     find_strata_pid, host_cpu_count, proc_children_map,
                      process_tree, proc_uptime_sec, read_acpi_thermal, read_proc_cmdline,
                      read_proc_cpu_ticks, read_proc_environ, read_proc_ppid, read_proc_pss_bytes,
                      read_proc_rss_bytes, read_unified_memory, systemd_environment,
@@ -36,6 +36,9 @@ from .procfs import (find_comfyui_pid, find_llama_swap_pid, find_lm_studio_pid, 
 from .runner import (inference_env, link_runners_to_gpus, match_runners_to_models,
                      match_vllm_runners_to_models, parse_generic_argv, parse_runner_argv,
                      parse_sglang_argv, parse_vllm_argv)
+from .strata import METRICS_PATH, STATUS_PATH, is_status
+from .strata import activity as strata_activity
+from .strata import model_rows as strata_rows
 from .swapwatch import SwapActivity
 from .util import (CLK_TCK, IS_DARWIN, IS_LINUX, Endpoint, api_port, fmt_duration,
                    is_loopback_url, relative_time, run_cmd, to_float)
@@ -291,7 +294,7 @@ class Collector(threading.Thread):
         if self.backend == "llama-swap":
             return (parse_vllm_argv(args) or parse_sglang_argv(args)
                     or parse_runner_argv(args))
-        if self.backend in ("comfyui", "lm-studio"):
+        if self.backend in ("comfyui", "lm-studio", "strata"):
             return None
         return parse_runner_argv(args)
 
@@ -300,6 +303,8 @@ class Collector(threading.Thread):
             return find_comfyui_pid(self.api_port) is not None
         if self.backend == "lm-studio":
             return self._find_lm_studio() is not None
+        if self.backend == "strata":
+            return self._find_strata() is not None
         if self.backend == "llama-swap":
             if IS_LINUX and systemd_llama_swap() is not None:
                 return True
@@ -312,6 +317,10 @@ class Collector(threading.Thread):
         """The local LM Studio; none for a remote `-u` (api_port is None),
         whose host stats would be this machine's."""
         return find_lm_studio_pid() if self.api_port is not None else None
+
+    def _find_strata(self) -> int | None:
+        """The local Strata server; none for a remote `-u`, as above."""
+        return find_strata_pid(self.api_port) if self.api_port is not None else None
 
     def force_slow(self) -> None:
         """Make the next collect() refresh the slow-path caches."""
@@ -503,6 +512,21 @@ class Collector(threading.Thread):
         return {**ep.describe(), "models_ok": rows is not None, "models": rows or [],
                 "models_err": err}
 
+    def _strata_result(self, ep: Endpoint) -> dict:
+        """Strata's one model, plus `activity`: the request in progress and the
+        totals. /metrics only adds to /v1/status, so losing it is not an error."""
+        ok, status = ep.get_json(STATUS_PATH)
+        if not ok or not is_status(status):
+            err = str(status) if not ok else f"{STATUS_PATH}: not a Strata server"
+            if not ok and "refused" in err and is_loopback_url(ep.url):
+                err += " — is the server on? `strata launch`"
+            return {**ep.describe(), "models_ok": False, "models": [], "models_err": err}
+        ok, metrics = ep.get_json(METRICS_PATH)
+        if not ok:
+            metrics = None
+        return {**ep.describe(), "models_ok": True, "models": strata_rows(status, metrics),
+                "models_err": "", "activity": strata_activity(status, metrics)}
+
     def _ttl_left(self, ep: Endpoint, m: dict) -> None:
         """`ttl_left` (s) and an Ollama-style `expires_at` for a ready model
         whose last use the event stream has seen; absent otherwise."""
@@ -633,6 +657,8 @@ class Collector(threading.Thread):
             return self._comfyui_result(ep)
         if self.backend == "lm-studio":
             return self._lm_studio_result(ep)
+        if self.backend == "strata":
+            return self._strata_result(ep)
         return (self._llama_swap_result(ep) if self.backend == "llama-swap"
                else self._ps_result(ep))
 
@@ -688,7 +714,8 @@ class Collector(threading.Thread):
         all, keep whatever answered; the rest is read on a later slow cycle.
         llama-swap answers the same path with {"version": "v256", ...} in
         current builds; an older one that 404s is not asked again. ComfyUI
-        has it as `system.comfyui_version` in /system_stats. LM Studio has no
+        has it as `system.comfyui_version` in /system_stats, Strata its engine's
+        version in /v1/status. LM Studio has no
         such call, and would log an error for each attempt.
         """
         if self.backend == "lm-studio":
@@ -699,6 +726,10 @@ class Collector(threading.Thread):
                 system = stats.get("system") if ok and isinstance(stats, dict) else None
                 v = str((system or {}).get("comfyui_version") or "")
                 return ep.label, (v or None)
+            if self.backend == "strata":
+                ok, status = ep.get_json(STATUS_PATH, timeout=3)
+                v = status.get("engine") if ok and is_status(status) else None
+                return ep.label, (v if isinstance(v, str) and v else None)
             ok, ver = ep.get_json("/api/version", timeout=3)
             if not ok and str(ver).startswith("HTTP 404"):
                 self._no_version.add(ep.label)
@@ -777,6 +808,7 @@ class Collector(threading.Thread):
         if src is None:
             why = ("no log source in api mode" if mode != "local"
                    else "a local ComfyUI logs to its own terminal" if self.backend == "comfyui"
+                   else "Strata's log is not read yet: `strata logs`" if self.backend == "strata"
                    else "a manual `ollama serve` logs to its own terminal")
             return {"source": None, "ok": False, "error": why, "lines": [], "requests": None}
         ok, res = src.tail(max(LOG_FETCH, self.log_lines))
@@ -790,7 +822,7 @@ class Collector(threading.Thread):
                       for ts, text in lines[-self.log_lines:]],
             # ComfyUI and LM Studio log no access lines with a status and a
             # latency: the stats would always read zero.
-            "requests": (None if self.backend in ("comfyui", "lm-studio")
+            "requests": (None if self.backend in ("comfyui", "lm-studio", "strata")
                          else request_stats(lines)),
         }
 
@@ -808,7 +840,7 @@ class Collector(threading.Thread):
                 info["env"], info["env_source"] = inference_env(pairs), "process"
                 if self.backend == "llama-swap":
                     self._add_runner_env(info)
-            elif self.backend not in ("comfyui", "lm-studio"):  # no unit to fall back on
+            elif self.backend not in ("comfyui", "lm-studio", "strata"):  # no unit to fall back on
                 sd = (systemd_environment("llama-swap.service", user=True)
                      if self.backend == "llama-swap" else systemd_environment())
                 if sd is not None:
@@ -860,12 +892,16 @@ class Collector(threading.Thread):
             pid = self._find_lm_studio()
             if pid is not None:
                 status = "running"
+        elif self.backend == "strata":
+            pid = self._find_strata()
+            if pid is not None:
+                status = "running"
         elif IS_LINUX:
             sd = systemd_llama_swap() if is_swap else systemd_ollama()
             if sd is not None:
                 status, pid, cpu_limit = sd
                 pid = pid or None
-        if pid is None and self.backend not in ("comfyui", "lm-studio"):
+        if pid is None and self.backend not in ("comfyui", "lm-studio", "strata"):
             pid = (find_llama_swap_pid(self.api_port) if is_swap
                   else find_ollama_pid(self.api_port))
             if pid is not None:
